@@ -55,7 +55,7 @@ class GeminiProvider : Provider {
             mapOf("x-goog-api-key" to Prefs.get("gemini_key")),
             body
         )
-        if (res.first !in 200..299) throw Exception("Gemini HTTP ${res.first}: ${res.second.take(300)}")
+        if (res.first !in 200..299) throw Exception("Gemini HTTP ${res.first}: ${res.second.take(800)}")
         return JSONObject(res.second)
             .getJSONArray("candidates").getJSONObject(0)
             .getJSONObject("content").getJSONArray("parts")
@@ -79,7 +79,7 @@ class GroqProvider : Provider {
             mapOf("Authorization" to "Bearer " + Prefs.get("groq_key")),
             body
         )
-        if (res.first !in 200..299) throw Exception("Groq HTTP ${res.first}: ${res.second.take(300)}")
+        if (res.first !in 200..299) throw Exception("Groq HTTP ${res.first}: ${res.second.take(800)}")
         return JSONObject(res.second)
             .getJSONArray("choices").getJSONObject(0)
             .getJSONObject("message").getString("content")

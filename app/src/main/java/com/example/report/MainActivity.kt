@@ -236,8 +236,11 @@ class MainActivity : Activity() {
             val caps = cm.getNetworkCapabilities(cm.activeNetwork)
             caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         }
-        for (p in Router.providers) {
-            Report.traced("مفتاح_${p.name}_موجود") { p.isReady() }
+        for ((label, k) in listOf("Gemini" to "gemini_key", "Groq" to "groq_key")) {
+            Report.traced("شكل_مفتاح_$label") {
+                val v = Prefs.get(k)
+                if (v.isBlank()) "فاضي" else "أول4=${v.take(4)} الطول=${v.length} فيه_مسافة=${v.any { it.isWhitespace() }}"
+            }
         }
         Thread {
             try {

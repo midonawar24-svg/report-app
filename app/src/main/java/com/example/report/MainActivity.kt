@@ -1,6 +1,7 @@
 package com.example.report
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -8,8 +9,11 @@ import android.graphics.Typeface
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import android.text.InputType
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -20,18 +24,147 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class MainActivity : Activity() {
-    private lateinit var tv: TextView
-    private lateinit var sv: ScrollView
+    private lateinit var chatBox: LinearLayout
+    private lateinit var chatSv: ScrollView
+    private lateinit var input: EditText
+    private lateinit var sendBtn: Button
+    private lateinit var reportTv: TextView
+    private lateinit var reportSv: ScrollView
+    private lateinit var chatPanel: View
+    private lateinit var reportPanel: View
+    private lateinit var settingsPanel: View
+    private val history = ArrayList<ChatMsg>()
+    private var busy = false
+
+    private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Report.init(this)
+        Prefs.init(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(16, 48, 16, 16)
+            setPadding(dp(8), dp(32), dp(8), dp(8))
         }
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val content = FrameLayout(this)
 
+        chatPanel = buildChat()
+        reportPanel = buildReport()
+        settingsPanel = buildSettings()
+        content.addView(chatPanel)
+        content.addView(reportPanel)
+        content.addView(settingsPanel)
+
+        fun tab(label: String, panel: View) {
+            tabs.addView(Button(this).apply {
+                text = label
+                setOnClickListener { show(panel) }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        tab("شات", chatPanel)
+        tab("تقرير", reportPanel)
+        tab("إعدادات", settingsPanel)
+
+        root.addView(tabs)
+        root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+
+        Report.onChange = {
+            runOnUiThread {
+                reportTv.text = Report.text()
+                reportSv.post { reportSv.fullScroll(View.FOCUS_DOWN) }
+            }
+        }
+        reportTv.text = Report.text()
+        selfTest()
+
+        val hasKey = Router.providers.any { it.isReady() }
+        show(if (hasKey) chatPanel else settingsPanel)
+    }
+
+    private fun show(p: View) {
+        for (v in listOf(chatPanel, reportPanel, settingsPanel)) {
+            v.visibility = if (v === p) View.VISIBLE else View.GONE
+        }
+    }
+
+    // ---------------- الشات ----------------
+    private fun buildChat(): View {
+        val p = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        chatBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        chatSv = ScrollView(this).apply { addView(chatBox) }
+        p.addView(chatSv, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        input = EditText(this).apply {
+            hint = "اكتب رسالتك..."
+            maxLines = 5
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        }
+        sendBtn = Button(this).apply {
+            text = "إرسال"
+            setOnClickListener { send() }
+        }
+        row.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(sendBtn)
+        p.addView(row)
+        return p
+    }
+
+    private fun addMsg(caption: String, body: String, user: Boolean) {
+        val cap = TextView(this).apply {
+            text = caption
+            textSize = 11f
+            setTextColor(0xFF777777.toInt())
+        }
+        val tv = TextView(this).apply {
+            text = body
+            textSize = 15f
+            setTextIsSelectable(true)
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setBackgroundColor(if (user) 0xFFE3F2FD.toInt() else 0xFFF1F1F1.toInt())
+        }
+        val lp = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(2), 0, dp(6)) }
+        chatBox.addView(cap)
+        chatBox.addView(tv, lp)
+        chatSv.post { chatSv.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun send() {
+        if (busy) return
+        val t = input.text.toString().trim()
+        if (t.isEmpty()) return
+        input.setText("")
+        busy = true
+        sendBtn.isEnabled = false
+        addMsg("أنت", t, true)
+        history.add(ChatMsg("user", t))
+        val snapshot = history.takeLast(20).dropWhile { it.role != "user" }
+        Report.step("رسالة المستخدم: ${t.take(80)}")
+        Thread {
+            try {
+                val res = Router.send(snapshot)
+                history.add(ChatMsg("assistant", res.second))
+                runOnUiThread { addMsg(res.first, res.second, false) }
+            } catch (e: Throwable) {
+                Report.error("في الشات", e)
+                if (history.isNotEmpty()) history.removeAt(history.size - 1)
+                runOnUiThread { addMsg("خطأ", e.message ?: "فشل", false) }
+            } finally {
+                runOnUiThread {
+                    busy = false
+                    sendBtn.isEnabled = true
+                }
+            }
+        }.start()
+    }
+
+    // ---------------- التقرير ----------------
+    private fun buildReport(): View {
+        val p = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun btn(label: String, action: () -> Unit) {
             row.addView(Button(this).apply {
@@ -44,26 +177,17 @@ class MainActivity : Activity() {
         btn("فحص ذاتي") { selfTest() }
         btn("اختبار خطأ") { errorTest() }
         btn("مسح") { Report.clear() }
-        root.addView(HorizontalScrollView(this).apply { addView(row) })
+        p.addView(HorizontalScrollView(this).apply { addView(row) })
 
-        tv = TextView(this).apply {
+        reportTv = TextView(this).apply {
             typeface = Typeface.MONOSPACE
             textSize = 12f
             setTextIsSelectable(true)
             textDirection = View.TEXT_DIRECTION_LTR
         }
-        sv = ScrollView(this).apply { addView(tv) }
-        root.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
-
-        Report.onChange = {
-            runOnUiThread {
-                tv.text = Report.text()
-                sv.post { sv.fullScroll(View.FOCUS_DOWN) }
-            }
-        }
-        tv.text = Report.text()
-        selfTest()
+        reportSv = ScrollView(this).apply { addView(reportTv) }
+        p.addView(reportSv, LinearLayout.LayoutParams(-1, 0, 1f))
+        return p
     }
 
     private fun copyReport() {
@@ -98,7 +222,12 @@ class MainActivity : Activity() {
     private fun selfTest() {
         Report.step("=== فحص ذاتي ===")
         Report.traced("إصدار_أندرويد") { android.os.Build.VERSION.SDK_INT }
-        Report.traced("ذاكرة_حرة_MB") { Runtime.getRuntime().freeMemory() / 1048576 }
+        Report.traced("ذاكرة_الجهاز_المتاحة_MB") {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val mi = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            mi.availMem / 1048576
+        }
         Report.traced("كتابة_ملف") {
             val f = File(filesDir, "test.tmp"); f.writeText("ok"); val ok = f.readText() == "ok"; f.delete(); ok
         }
@@ -106,6 +235,9 @@ class MainActivity : Activity() {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val caps = cm.getNetworkCapabilities(cm.activeNetwork)
             caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        }
+        for (p in Router.providers) {
+            Report.traced("مفتاح_${p.name}_موجود") { p.isReady() }
         }
         Thread {
             try {
@@ -119,5 +251,49 @@ class MainActivity : Activity() {
             } catch (_: Throwable) {
             }
         }.start()
+    }
+
+    // ---------------- الإعدادات ----------------
+    private fun buildSettings(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val fields = LinkedHashMap<String, EditText>()
+
+        fun addField(label: String, key: String, secret: Boolean, def: String = "") {
+            box.addView(TextView(this).apply {
+                text = label
+                textSize = 13f
+            })
+            val e = EditText(this).apply {
+                if (secret) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                setSingleLine(true)
+                textDirection = View.TEXT_DIRECTION_LTR
+                setText(Prefs.get(key, def))
+            }
+            box.addView(e)
+            fields[key] = e
+        }
+
+        addField("مفتاح Gemini (من aistudio.google.com/apikey)", "gemini_key", true)
+        addField("موديل Gemini", "gemini_model", false, "gemini-2.5-flash")
+        addField("مفتاح Groq (من console.groq.com/keys)", "groq_key", true)
+        addField("موديل Groq", "groq_model", false, "llama-3.3-70b-versatile")
+
+        box.addView(Button(this).apply {
+            text = "حفظ"
+            setOnClickListener {
+                for ((k, e) in fields) Prefs.set(k, e.text.toString())
+                val names = Router.providers.joinToString(", ") { "${it.name}=${if (it.isReady()) "جاهز" else "ناقص"}" }
+                Report.step("اتحفظت الإعدادات: $names")
+                Toast.makeText(this@MainActivity, "اتحفظ", Toast.LENGTH_SHORT).show()
+            }
+        })
+        box.addView(TextView(this).apply {
+            text = "المفاتيح بتتخزن على الموبايل بس، ومبتتكتبش في التقرير ولا في الكود."
+            textSize = 12f
+        })
+        return ScrollView(this).apply { addView(box) }
     }
 }

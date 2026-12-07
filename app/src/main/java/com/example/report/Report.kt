@@ -52,7 +52,9 @@ object Report {
         try {
             val r = block()
             synchronized(this) { depth-- }
-            step("<- $name = $r  (${(System.nanoTime() - t0) / 1_000_000} ms)")
+            var s = r.toString().replace("\n", " ")
+            if (s.length > 200) s = s.take(200) + "…"
+            step("<- $name = $s  (${(System.nanoTime() - t0) / 1_000_000} ms)")
             return r
         } catch (e: Throwable) {
             synchronized(this) { depth-- }
@@ -61,13 +63,16 @@ object Report {
         }
     }
 
+    /** تراسباك بشكل بايثون، بيعرض سطور كودنا بس ويخفي ضجيج نظام أندرويد. */
     fun error(where: String, e: Throwable) {
         val sb = StringBuilder("❌ خطأ $where\nTraceback (most recent call last):\n")
-        for (el in e.stackTrace.reversed().take(25)) {
+        val mine = e.stackTrace.filter { it.className.startsWith("com.example.report") }
+        val frames = if (mine.isNotEmpty()) mine else e.stackTrace.take(8)
+        for (el in frames.reversed().take(25)) {
             sb.append("  File \"${el.fileName}\", line ${el.lineNumber}, in ")
             sb.append("${el.className.substringAfterLast('.')}.${el.methodName}\n")
         }
-        sb.append("${e.javaClass.simpleName}: ${e.message}")
+        sb.append("${e.javaClass.simpleName}: ${e.message ?: "(بدون رسالة)"}")
         e.cause?.let { sb.append("\nCaused by: ${it.javaClass.simpleName}: ${it.message}") }
         add(sb.toString())
     }

@@ -14,6 +14,23 @@ interface Provider {
 }
 
 object Http {
+    fun get(url: String, headers: Map<String, String>): Pair<Int, String> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "GET"
+            c.connectTimeout = 15000
+            c.readTimeout = 30000
+            c.setRequestProperty("User-Agent", "report-app/1.0")
+            for ((k, v) in headers) c.setRequestProperty(k, v)
+            val code = c.responseCode
+            val stream = if (code in 200..299) c.inputStream else c.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            return Pair(code, text)
+        } finally {
+            c.disconnect()
+        }
+    }
+
     fun post(url: String, headers: Map<String, String>, body: String): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
@@ -63,12 +80,13 @@ class GeminiProvider : Provider {
     }
 }
 
+class ModelNotFound(msg: String) : Exception(msg)
+
 class GroqProvider : Provider {
     override val name = "Groq"
     override fun isReady() = Prefs.get("groq_key").isNotBlank()
 
-    override fun chat(history: List<ChatMsg>): String {
-        val model = Prefs.get("groq_model").ifBlank { "llama-3.3-70b-versatile" }
+    private fun call(model: String, history: List<ChatMsg>): String {
         val msgs = JSONArray()
         for (m in history) {
             msgs.put(JSONObject().put("role", m.role).put("content", m.text))
@@ -79,10 +97,48 @@ class GroqProvider : Provider {
             mapOf("Authorization" to "Bearer " + Prefs.get("groq_key")),
             body
         )
+        if (res.first == 404 && res.second.contains("model_not_found")) {
+            throw ModelNotFound("Groq HTTP 404: ${res.second.take(300)}")
+        }
         if (res.first !in 200..299) throw Exception("Groq HTTP ${res.first}: ${res.second.take(800)}")
         return JSONObject(res.second)
             .getJSONArray("choices").getJSONObject(0)
             .getJSONObject("message").getString("content")
+    }
+
+    /** لو الموديل المحفوظ مش موجود، بنسأل Groq إيه المتاح ونختار واحد مناسب ونحفظه. */
+    private fun pickModel(): String {
+        val res = Http.get(
+            "https://api.groq.com/openai/v1/models",
+            mapOf("Authorization" to "Bearer " + Prefs.get("groq_key"))
+        )
+        if (res.first !in 200..299) throw Exception("Groq models HTTP ${res.first}: ${res.second.take(300)}")
+        val arr = JSONObject(res.second).getJSONArray("data")
+        val ids = ArrayList<String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            if (o.optBoolean("active", true)) ids.add(o.getString("id"))
+        }
+        Report.step("موديلات Groq المتاحة: " + ids.joinToString(", "))
+        val bad = listOf("whisper", "guard", "tts", "orpheus", "embed", "playai", "safeguard", "compound")
+        val ok = ids.filter { id -> bad.none { id.contains(it, true) } }
+        return ok.firstOrNull { it.contains("llama", true) && it.contains("instant", true) }
+            ?: ok.firstOrNull { it.contains("llama", true) }
+            ?: ok.firstOrNull()
+            ?: throw Exception("مفيش موديلات متاحة في حساب Groq")
+    }
+
+    override fun chat(history: List<ChatMsg>): String {
+        val model = Prefs.get("groq_model").ifBlank { "llama-3.3-70b-versatile" }
+        try {
+            return call(model, history)
+        } catch (e: ModelNotFound) {
+            Report.step("⚠ موديل Groq '$model' مش موجود، بدوّر على موديل متاح")
+            val m = pickModel()
+            Prefs.set("groq_model", m)
+            Report.step("اخترت موديل Groq: $m")
+            return call(m, history)
+        }
     }
 }
 

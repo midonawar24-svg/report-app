@@ -287,7 +287,20 @@ class MainActivity : Activity() {
         box.addView(Button(this).apply {
             text = "حفظ"
             setOnClickListener {
-                for ((k, e) in fields) Prefs.set(k, e.text.toString())
+                for ((k, e) in fields) {
+                    var v = e.text.toString().trim()
+                    if (k == "groq_key") {
+                        val m = Regex("gsk_[A-Za-z0-9]+").find(v)
+                        if (m != null) {
+                            v = m.value
+                            e.setText(v)
+                        } else if (v.isNotEmpty()) {
+                            Report.step("⚠ مفتاح Groq لازم يبدأ بـ gsk_ والمدخل ده مش كده")
+                        }
+                    }
+                    if (k.endsWith("_key")) v = v.filter { !it.isWhitespace() }
+                    Prefs.set(k, v)
+                }
                 val names = Router.providers.joinToString(", ") { "${it.name}=${if (it.isReady()) "جاهز" else "ناقص"}" }
                 Report.step("اتحفظت الإعدادات: $names")
                 Toast.makeText(this@MainActivity, "اتحفظ", Toast.LENGTH_SHORT).show()

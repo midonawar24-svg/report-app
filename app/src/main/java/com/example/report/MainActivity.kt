@@ -11,6 +11,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -34,6 +35,8 @@ class MainActivity : Activity() {
     private lateinit var chatPanel: View
     private lateinit var reportPanel: View
     private lateinit var settingsPanel: View
+    private lateinit var memoryPanel: View
+    private lateinit var memBox: LinearLayout
     private val history = ArrayList<ChatMsg>()
     private var busy = false
     private var currentId = ""
@@ -45,6 +48,7 @@ class MainActivity : Activity() {
         Report.init(this)
         Prefs.init(this)
         ChatStore.init(this)
+        Memory.init(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -56,9 +60,11 @@ class MainActivity : Activity() {
         chatPanel = buildChat()
         reportPanel = buildReport()
         settingsPanel = buildSettings()
+        memoryPanel = buildMemory()
         content.addView(chatPanel)
         content.addView(reportPanel)
         content.addView(settingsPanel)
+        content.addView(memoryPanel)
 
         fun tab(label: String, panel: View) {
             tabs.addView(Button(this).apply {
@@ -68,6 +74,7 @@ class MainActivity : Activity() {
         }
         tab("شات", chatPanel)
         tab("تقرير", reportPanel)
+        tab("ذاكرة", memoryPanel)
         tab("إعدادات", settingsPanel)
 
         root.addView(tabs)
@@ -81,6 +88,7 @@ class MainActivity : Activity() {
             }
         }
         reportTv.text = Report.text()
+        Memory.onChange = { runOnUiThread { refreshMemory() } }
         selfTest()
 
         val latest = ChatStore.list().firstOrNull()
@@ -91,7 +99,7 @@ class MainActivity : Activity() {
     }
 
     private fun show(p: View) {
-        for (v in listOf(chatPanel, reportPanel, settingsPanel)) {
+        for (v in listOf(chatPanel, reportPanel, settingsPanel, memoryPanel)) {
             v.visibility = if (v === p) View.VISIBLE else View.GONE
         }
     }
@@ -202,12 +210,16 @@ class MainActivity : Activity() {
         history.add(ChatMsg("user", t))
         val snapshot = history.takeLast(20).dropWhile { it.role != "user" }
         Report.step("رسالة المستخدم: ${t.take(80)}")
+        val memBefore = Memory.all().size
         Thread {
             try {
                 val res = Router.send(snapshot)
                 history.add(ChatMsg("assistant", res.second, res.first))
                 ChatStore.save(currentId, history)
-                runOnUiThread { addMsg("${Persona.name()} · ${res.first}", res.second, false) }
+                runOnUiThread {
+                    addMsg("${Persona.name()} · ${res.first}", res.second, false)
+                    if (Memory.all().size > memBefore) Toast.makeText(this, "اتحفظ في الذاكرة", Toast.LENGTH_SHORT).show()
+                }
             } catch (e: Throwable) {
                 Report.error("في الشات", e)
                 if (history.isNotEmpty()) history.removeAt(history.size - 1)
@@ -313,6 +325,74 @@ class MainActivity : Activity() {
             } catch (_: Throwable) {
             }
         }.start()
+    }
+
+    // ---------------- الذاكرة ----------------
+    private fun buildMemory(): View {
+        val p = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val addRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val et = EditText(this).apply {
+            hint = "أضف معلومة يفتكرها..."
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        }
+        addRow.addView(et, LinearLayout.LayoutParams(0, -2, 1f))
+        addRow.addView(Button(this).apply {
+            text = "إضافة"
+            setOnClickListener {
+                val t = et.text.toString().trim()
+                if (t.isNotEmpty()) {
+                    Memory.add(t)
+                    et.setText("")
+                }
+            }
+        })
+        p.addView(addRow)
+        p.addView(Button(this).apply {
+            text = "مسح كل الذاكرة"
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setMessage("تمسح الذاكرة كلها؟")
+                    .setPositiveButton("مسح") { _, _ -> Memory.clear() }
+                    .setNegativeButton("لأ", null)
+                    .show()
+            }
+        })
+        memBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        p.addView(ScrollView(this).apply { addView(memBox) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        refreshMemory()
+        return p
+    }
+
+    private fun refreshMemory() {
+        memBox.removeAllViews()
+        val facts = Memory.all()
+        if (facts.isEmpty()) {
+            memBox.addView(TextView(this).apply {
+                text = "الذاكرة فاضية. لما تقول لظل معلومة عنك أو تصحّح له حاجة، هيحفظها هنا. ومتقولش له كلمات سر أو مفاتيح."
+                textSize = 13f
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+            })
+        }
+        for ((i, f) in facts.withIndex()) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(TextView(this).apply {
+                text = "• $f"
+                textSize = 14f
+                textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+                setTextIsSelectable(true)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(Button(this).apply {
+                text = "حذف"
+                setOnClickListener { Memory.removeAt(i) }
+            })
+            memBox.addView(row)
+        }
     }
 
     // ---------------- الإعدادات ----------------

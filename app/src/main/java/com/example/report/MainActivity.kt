@@ -2,6 +2,7 @@ package com.example.report
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -35,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var settingsPanel: View
     private val history = ArrayList<ChatMsg>()
     private var busy = false
+    private var currentId = ""
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
@@ -42,6 +44,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         Report.init(this)
         Prefs.init(this)
+        ChatStore.init(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -80,6 +83,9 @@ class MainActivity : Activity() {
         reportTv.text = Report.text()
         selfTest()
 
+        val latest = ChatStore.list().firstOrNull()
+        if (latest != null) openChat(latest.id) else newChat()
+
         val hasKey = Router.providers.any { it.isReady() }
         show(if (hasKey) chatPanel else settingsPanel)
     }
@@ -93,6 +99,16 @@ class MainActivity : Activity() {
     // ---------------- الشات ----------------
     private fun buildChat(): View {
         val p = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        top.addView(Button(this).apply {
+            text = "محادثة جديدة"
+            setOnClickListener { if (!busy) newChat() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(Button(this).apply {
+            text = "المحادثات"
+            setOnClickListener { showChats() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        p.addView(top)
         chatBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         chatSv = ScrollView(this).apply { addView(chatBox) }
         p.addView(chatSv, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -133,6 +149,48 @@ class MainActivity : Activity() {
         chatSv.post { chatSv.fullScroll(View.FOCUS_DOWN) }
     }
 
+    private fun renderAll() {
+        chatBox.removeAllViews()
+        for (m in history) {
+            addMsg(if (m.role == "user") "أنت" else m.who.ifBlank { "AI" }, m.text, m.role == "user")
+        }
+    }
+
+    private fun newChat() {
+        currentId = ChatStore.newId()
+        history.clear()
+        renderAll()
+        Report.step("محادثة جديدة")
+    }
+
+    private fun openChat(id: String) {
+        currentId = id
+        history.clear()
+        history.addAll(ChatStore.load(id))
+        renderAll()
+        Report.step("فتحت محادثة فيها ${history.size} رسالة")
+    }
+
+    private fun showChats() {
+        val list = ChatStore.list()
+        if (list.isEmpty()) {
+            Toast.makeText(this, "مفيش محادثات محفوظة", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val titles = list.map { it.title }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("المحادثات")
+            .setItems(titles) { _, i -> if (!busy) openChat(list[i].id) }
+            .setNeutralButton("حذف الحالية") { _, _ ->
+                if (!busy) {
+                    ChatStore.delete(currentId)
+                    newChat()
+                }
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
+    }
+
     private fun send() {
         if (busy) return
         val t = input.text.toString().trim()
@@ -147,7 +205,8 @@ class MainActivity : Activity() {
         Thread {
             try {
                 val res = Router.send(snapshot)
-                history.add(ChatMsg("assistant", res.second))
+                history.add(ChatMsg("assistant", res.second, res.first))
+                ChatStore.save(currentId, history)
                 runOnUiThread { addMsg(res.first, res.second, false) }
             } catch (e: Throwable) {
                 Report.error("في الشات", e)
@@ -301,6 +360,7 @@ class MainActivity : Activity() {
                     if (k.endsWith("_key")) v = v.filter { !it.isWhitespace() }
                     Prefs.set(k, v)
                 }
+                Router.resetCooldowns()
                 val names = Router.providers.joinToString(", ") { "${it.name}=${if (it.isReady()) "جاهز" else "ناقص"}" }
                 Report.step("اتحفظت الإعدادات: $names")
                 Toast.makeText(this@MainActivity, "اتحفظ", Toast.LENGTH_SHORT).show()

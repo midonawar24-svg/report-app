@@ -5,7 +5,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-class ChatMsg(val role: String, val text: String) // role: "user" أو "assistant"
+class ChatMsg(val role: String, val text: String, val who: String = "") // role: "user" أو "assistant"
 
 interface Provider {
     val name: String
@@ -142,25 +142,40 @@ class GroqProvider : Provider {
     }
 }
 
-/** بيجرب المزودات بالترتيب، ولو واحد فشل (حد مجاني، مفتاح غلط، نت) بيروح للي بعده. */
+/** بيجرب المزودات بالترتيب. اللي فشل قريب بيتأجل لآخر الطابور فمش بيتكرر الخطأ في كل رسالة. */
 object Router {
     val providers: List<Provider> = listOf(GeminiProvider(), GroqProvider())
 
+    private fun coolUntil(p: Provider): Long = Prefs.get("cool_" + p.name).toLongOrNull() ?: 0L
+
+    fun resetCooldowns() {
+        for (p in providers) Prefs.set("cool_" + p.name, "0")
+    }
+
     fun send(history: List<ChatMsg>): Pair<String, String> {
-        var anyReady = false
-        for (p in providers) {
-            if (!p.isReady()) {
-                Report.step("تخطي ${p.name}: مفيش مفتاح")
-                continue
-            }
-            anyReady = true
+        val ready = providers.filter { it.isReady() }
+        if (ready.isEmpty()) throw Exception("مفيش مفتاح. حطه من صفحة الإعدادات")
+        val now = System.currentTimeMillis()
+        val parts = ready.partition { coolUntil(it) > now }
+        val cooling = parts.first
+        val fresh = parts.second
+        for (p in fresh + cooling) {
+            if (p in cooling) Report.step("⏳ ${p.name} فشل قريب، بجربه في الآخر")
             try {
                 val reply = Report.traced("مزود_${p.name}", "${history.size} رسالة") { p.chat(history) }
+                Prefs.set("cool_" + p.name, "0")
                 return Pair(p.name, reply)
             } catch (e: Throwable) {
-                Report.step("⚠ ${p.name} فشل، بجرب اللي بعده")
+                val msg = e.message ?: ""
+                val mins = when {
+                    msg.contains("HTTP 401") || msg.contains("HTTP 403") || msg.contains("HTTP 404") -> 30.0
+                    msg.contains("HTTP 429") -> 2.0
+                    else -> 0.5
+                }
+                Prefs.set("cool_" + p.name, (System.currentTimeMillis() + (mins * 60000).toLong()).toString())
+                Report.step("⚠ ${p.name} فشل، هأجّله ${mins} دقيقة وأجرب اللي بعده")
             }
         }
-        throw Exception(if (anyReady) "كل المزودات فشلت. راجع صفحة التقرير" else "مفيش مفتاح. حطه من صفحة الإعدادات")
+        throw Exception("كل المزودات فشلت. راجع صفحة التقرير")
     }
 }

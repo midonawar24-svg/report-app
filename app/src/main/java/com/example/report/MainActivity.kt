@@ -152,7 +152,7 @@ class MainActivity : Activity() {
     private fun renderAll() {
         chatBox.removeAllViews()
         for (m in history) {
-            addMsg(if (m.role == "user") "أنت" else m.who.ifBlank { "AI" }, m.text, m.role == "user")
+            addMsg(if (m.role == "user") "أنت" else "${Persona.name()} · ${m.who.ifBlank { "AI" }}", m.text, m.role == "user")
         }
     }
 
@@ -207,7 +207,7 @@ class MainActivity : Activity() {
                 val res = Router.send(snapshot)
                 history.add(ChatMsg("assistant", res.second, res.first))
                 ChatStore.save(currentId, history)
-                runOnUiThread { addMsg(res.first, res.second, false) }
+                runOnUiThread { addMsg("${Persona.name()} · ${res.first}", res.second, false) }
             } catch (e: Throwable) {
                 Report.error("في الشات", e)
                 if (history.isNotEmpty()) history.removeAt(history.size - 1)
@@ -342,6 +342,7 @@ class MainActivity : Activity() {
         addField("موديل Gemini", "gemini_model", false, "gemini-2.5-flash")
         addField("مفتاح Groq (من console.groq.com/keys)", "groq_key", true)
         addField("موديل Groq", "groq_model", false, "llama-3.3-70b-versatile")
+        addField("اسم المساعد (لو فاضي يبقى ظل)", "assistant_name", false)
 
         box.addView(Button(this).apply {
             text = "حفظ"

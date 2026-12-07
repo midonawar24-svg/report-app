@@ -66,7 +66,10 @@ class GeminiProvider : Provider {
                     .put("parts", JSONArray().put(JSONObject().put("text", m.text)))
             )
         }
-        val body = JSONObject().put("contents", contents).toString()
+        val body = JSONObject()
+            .put("contents", contents)
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", Persona.system()))))
+            .toString()
         val res = Http.post(
             "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent",
             mapOf("x-goog-api-key" to Prefs.get("gemini_key")),
@@ -88,6 +91,7 @@ class GroqProvider : Provider {
 
     private fun call(model: String, history: List<ChatMsg>): String {
         val msgs = JSONArray()
+        msgs.put(JSONObject().put("role", "system").put("content", Persona.system()))
         for (m in history) {
             msgs.put(JSONObject().put("role", m.role).put("content", m.text))
         }
@@ -164,7 +168,7 @@ object Router {
             try {
                 val reply = Report.traced("مزود_${p.name}", "${history.size} رسالة") { p.chat(history) }
                 Prefs.set("cool_" + p.name, "0")
-                return Pair(p.name, reply)
+                return Pair(p.name, Persona.extract(reply))
             } catch (e: Throwable) {
                 val msg = e.message ?: ""
                 val mins = when {

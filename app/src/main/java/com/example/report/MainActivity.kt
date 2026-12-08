@@ -49,6 +49,7 @@ class MainActivity : Activity() {
         Prefs.init(this)
         ChatStore.init(this)
         Memory.init(this)
+        DataLog.init(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -247,6 +248,7 @@ class MainActivity : Activity() {
         btn("حفظ") { saveReport() }
         btn("فحص ذاتي") { selfTest() }
         btn("اختبار خطأ") { errorTest() }
+        btn("تصدير البيانات") { exportData() }
         btn("مسح") { Report.clear() }
         p.addView(HorizontalScrollView(this).apply { addView(row) })
 
@@ -276,6 +278,18 @@ class MainActivity : Activity() {
             Toast.makeText(this, "اتحفظ", Toast.LENGTH_SHORT).show()
         } catch (e: Throwable) {
             Report.error("في الحفظ", e)
+        }
+    }
+
+    private fun exportData() {
+        try {
+            val dir = getExternalFilesDir(null) ?: filesDir
+            val out = File(dir, "dataset_${System.currentTimeMillis()}.jsonl")
+            DataLog.path().copyTo(out, overwrite = true)
+            Report.step("اتصدّر ${DataLog.count()} مثال في ${out.absolutePath}")
+            Toast.makeText(this, "اتصدّر ${DataLog.count()} مثال", Toast.LENGTH_SHORT).show()
+        } catch (e: Throwable) {
+            Report.error("في تصدير البيانات", e)
         }
     }
 

@@ -168,7 +168,6 @@ object Router {
             try {
                 val reply = Report.traced("مزود_${p.name}", "${history.size} رسالة") { p.chat(history) }
                 Prefs.set("cool_" + p.name, "0")
-                DataLog.log(p.name, history, reply)
                 return Pair(p.name, Persona.extract(reply))
             } catch (e: Throwable) {
                 val msg = e.message ?: ""

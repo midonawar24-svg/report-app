@@ -1,11 +1,14 @@
 package com.example.report
 
+import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.speech.SpeechRecognizer
 import android.graphics.Typeface
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -30,6 +33,8 @@ class MainActivity : Activity() {
     private lateinit var chatSv: ScrollView
     private lateinit var input: EditText
     private lateinit var sendBtn: Button
+    private lateinit var micBtn: Button
+    private lateinit var speakBtn: Button
     private lateinit var reportTv: TextView
     private lateinit var reportSv: ScrollView
     private lateinit var chatPanel: View
@@ -49,7 +54,7 @@ class MainActivity : Activity() {
         Prefs.init(this)
         ChatStore.init(this)
         Memory.init(this)
-        DataLog.init(this)
+        Voice.initTts(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -99,6 +104,51 @@ class MainActivity : Activity() {
         show(if (hasKey) chatPanel else settingsPanel)
     }
 
+    override fun onDestroy() {
+        Voice.shutdown()
+        super.onDestroy()
+    }
+
+    private fun setMic(on: Boolean) {
+        micBtn.text = if (on) "⏹" else "🎤"
+    }
+
+    private fun onMic() {
+        if (Voice.listening) {
+            Voice.cancel()
+            setMic(false)
+            return
+        }
+        if (Voice.isSpeaking()) Voice.stopSpeaking()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 101)
+            return
+        }
+        startVoice()
+    }
+
+    private fun startVoice() {
+        setMic(true)
+        Voice.startListening(
+            this,
+            { t -> input.setText(t) },
+            { t ->
+                input.setText(t)
+                send()
+            },
+            { setMic(false) }
+        )
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 101) {
+            val ok = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            Report.step("صلاحية الميكروفون: " + if (ok) "اتمنحت" else "اترفضت")
+            if (ok) startVoice()
+        }
+    }
+
     private fun show(p: View) {
         for (v in listOf(chatPanel, reportPanel, settingsPanel, memoryPanel)) {
             v.visibility = if (v === p) View.VISIBLE else View.GONE
@@ -132,7 +182,23 @@ class MainActivity : Activity() {
             text = "إرسال"
             setOnClickListener { send() }
         }
+        micBtn = Button(this).apply {
+            text = "🎤"
+            setOnClickListener { onMic() }
+        }
+        speakBtn = Button(this).apply {
+            text = if (Prefs.get("speak_replies", "1") == "1") "🔊" else "🔇"
+            setOnClickListener {
+                val on = Prefs.get("speak_replies", "1") != "1"
+                Prefs.set("speak_replies", if (on) "1" else "0")
+                text = if (on) "🔊" else "🔇"
+                if (!on) Voice.stopSpeaking()
+                Report.step("نطق الردود: " + if (on) "شغال" else "مقفول")
+            }
+        }
         row.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(micBtn)
+        row.addView(speakBtn)
         row.addView(sendBtn)
         p.addView(row)
         return p
@@ -210,6 +276,7 @@ class MainActivity : Activity() {
         addMsg("أنت", t, true)
         history.add(ChatMsg("user", t))
         val snapshot = history.takeLast(20).dropWhile { it.role != "user" }
+        Voice.stopSpeaking()
         Report.step("رسالة المستخدم: ${t.take(80)}")
         val memBefore = Memory.all().size
         Thread {
@@ -220,6 +287,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     addMsg("${Persona.name()} · ${res.first}", res.second, false)
                     if (Memory.all().size > memBefore) Toast.makeText(this, "اتحفظ في الذاكرة", Toast.LENGTH_SHORT).show()
+                    if (Prefs.get("speak_replies", "1") == "1") Voice.speak(res.second)
                 }
             } catch (e: Throwable) {
                 Report.error("في الشات", e)
@@ -248,7 +316,6 @@ class MainActivity : Activity() {
         btn("حفظ") { saveReport() }
         btn("فحص ذاتي") { selfTest() }
         btn("اختبار خطأ") { errorTest() }
-        btn("تصدير البيانات") { exportData() }
         btn("مسح") { Report.clear() }
         p.addView(HorizontalScrollView(this).apply { addView(row) })
 
@@ -281,18 +348,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun exportData() {
-        try {
-            val dir = getExternalFilesDir(null) ?: filesDir
-            val out = File(dir, "dataset_${System.currentTimeMillis()}.jsonl")
-            DataLog.path().copyTo(out, overwrite = true)
-            Report.step("اتصدّر ${DataLog.count()} مثال في ${out.absolutePath}")
-            Toast.makeText(this, "اتصدّر ${DataLog.count()} مثال", Toast.LENGTH_SHORT).show()
-        } catch (e: Throwable) {
-            Report.error("في تصدير البيانات", e)
-        }
-    }
-
     private fun errorTest() {
         try {
             Report.traced("اختبار_خطأ") {
@@ -321,6 +376,8 @@ class MainActivity : Activity() {
             val caps = cm.getNetworkCapabilities(cm.activeNetwork)
             caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         }
+        Report.traced("تعرّف_كلام_متاح") { SpeechRecognizer.isRecognitionAvailable(this) }
+        Report.traced("صلاحية_ميكروفون") { checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
         for ((label, k) in listOf("Gemini" to "gemini_key", "Groq" to "groq_key")) {
             Report.traced("شكل_مفتاح_$label") {
                 val v = Prefs.get(k)

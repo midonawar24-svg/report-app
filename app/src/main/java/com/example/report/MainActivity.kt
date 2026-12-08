@@ -378,7 +378,7 @@ class MainActivity : Activity() {
         }
         Report.traced("تعرّف_كلام_متاح") { SpeechRecognizer.isRecognitionAvailable(this) }
         Report.traced("صلاحية_ميكروفون") { checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
-        for ((label, k) in listOf("Gemini" to "gemini_key", "Groq" to "groq_key")) {
+        for ((label, k) in listOf("ZilServer" to "zil_key", "Gemini" to "gemini_key", "Groq" to "groq_key")) {
             Report.traced("شكل_مفتاح_$label") {
                 val v = Prefs.get(k)
                 if (v.isBlank()) "فاضي" else "أول4=${v.take(4)} الطول=${v.length} فيه_مسافة=${v.any { it.isWhitespace() }}"
@@ -489,6 +489,9 @@ class MainActivity : Activity() {
             fields[key] = e
         }
 
+        addField("رابط سيرفر ظل (https://.../v1) - اختياري", "zil_url", false)
+        addField("موديل سيرفر ظل", "zil_model", false, "zil")
+        addField("مفتاح سيرفر ظل (لو فيه)", "zil_key", true)
         addField("مفتاح Gemini (من aistudio.google.com/apikey)", "gemini_key", true)
         addField("موديل Gemini", "gemini_model", false, "gemini-2.5-flash")
         addField("مفتاح Groq (من console.groq.com/keys)", "groq_key", true)

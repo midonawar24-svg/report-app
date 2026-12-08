@@ -31,12 +31,12 @@ object Http {
         }
     }
 
-    fun post(url: String, headers: Map<String, String>, body: String): Pair<Int, String> {
+    fun post(url: String, headers: Map<String, String>, body: String, readTimeoutMs: Int = 60000): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
             c.connectTimeout = 15000
-            c.readTimeout = 60000
+            c.readTimeout = readTimeoutMs
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json")
             c.setRequestProperty("User-Agent", "report-app/1.0")
@@ -80,6 +80,39 @@ class GeminiProvider : Provider {
             .getJSONArray("candidates").getJSONObject(0)
             .getJSONObject("content").getJSONArray("parts")
             .getJSONObject(0).getString("text")
+    }
+}
+
+/** سيرفر ظل الخاص: أي سيرفر بصيغة OpenAI (vLLM / llama.cpp / Ollama / Modal). بيتجرب الأول. */
+class ZilServerProvider : Provider {
+    override val name = "ZilServer"
+    override fun isReady() = Prefs.get("zil_url").isNotBlank()
+
+    private fun endpoint(): String {
+        val base = Prefs.get("zil_url").trimEnd('/')
+        return if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+    }
+
+    override fun chat(history: List<ChatMsg>): String {
+        val model = Prefs.get("zil_model").ifBlank { "zil" }
+        val msgs = JSONArray()
+        msgs.put(JSONObject().put("role", "system").put("content", Persona.system()))
+        for (m in history) msgs.put(JSONObject().put("role", m.role).put("content", m.text))
+        val body = JSONObject()
+            .put("model", model)
+            .put("messages", msgs)
+            .put("temperature", 0.4)
+            .put("max_tokens", 1024)
+            .toString()
+        val headers = HashMap<String, String>()
+        val key = Prefs.get("zil_key")
+        if (key.isNotBlank()) headers["Authorization"] = "Bearer $key"
+        // مهلة أطول لأن السيرفر المجاني ممكن يصحى من النوم (cold start)
+        val res = Http.post(endpoint(), headers, body, 120000)
+        if (res.first !in 200..299) throw Exception("ZilServer HTTP ${res.first}: ${res.second.take(800)}")
+        return JSONObject(res.second)
+            .getJSONArray("choices").getJSONObject(0)
+            .getJSONObject("message").getString("content")
     }
 }
 
@@ -148,7 +181,7 @@ class GroqProvider : Provider {
 
 /** بيجرب المزودات بالترتيب. اللي فشل قريب بيتأجل لآخر الطابور فمش بيتكرر الخطأ في كل رسالة. */
 object Router {
-    val providers: List<Provider> = listOf(GeminiProvider(), GroqProvider())
+    val providers: List<Provider> = listOf(ZilServerProvider(), GeminiProvider(), GroqProvider())
 
     private fun coolUntil(p: Provider): Long = Prefs.get("cool_" + p.name).toLongOrNull() ?: 0L
 
